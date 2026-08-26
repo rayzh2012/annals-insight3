@@ -1,0 +1,126 @@
+name: OBI Original Archive Phase 1
+
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  core-originals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Fetch public primary scans papers and code
+        shell: bash
+        run: |
+          set -uox pipefail
+          mkdir -p out/primary_scans out/papers out/code out/manifests
+          get() {
+            url="$1"; dest="$2"
+            if curl --fail --location --retry 6 --retry-all-errors --connect-timeout 30 --output "$dest" "$url"; then
+              file "$dest"
+              stat -c '%n\t%s' "$dest" >> out/manifests/download_sizes.tsv
+            else
+              printf 'FAILED\t%s\t%s\n' "$url" "$dest" >> out/manifests/download_failures.tsv
+              rm -f "$dest"
+            fi
+          }
+          get "https://commons.wikimedia.org/wiki/Special:Redirect/file/SSID-11346417_%E5%B0%8F%E5%B1%AF_%E7%AC%AC%E4%BA%8C%E6%9C%AC_%E6%AE%B7%E8%99%9B%E6%96%87%E5%AD%97%EF%BC%9A%E7%94%B2%E7%B7%A8.pdf" "out/primary_scans/Yinxu_Wenzi_Jiabian_1948.pdf"
+          get "https://commons.wikimedia.org/wiki/Special:Redirect/file/CADAL07009784_%E5%B0%8F%E5%B1%AF_%E7%AC%AC%E4%BA%8C%E6%9C%AC_%E6%AE%B7%E8%99%9B%E6%96%87%E5%AD%97%EF%BC%9A%E7%94%B2%E7%B7%A8.djvu" "out/primary_scans/Yinxu_Wenzi_Jiabian_CADAL07009784.djvu"
+          get "https://ojs.aaai.org/index.php/AAAI/article/download/35030/37185" "out/papers/AAAI2025_Component_Level_Segmentation.pdf"
+          get "https://www.nature.com/articles/s41597-024-03807-x.pdf" "out/papers/ScientificData2024_HUST-OBC.pdf"
+          get "https://arxiv.org/pdf/2401.12467" "out/papers/EVOBC_arXiv_2401.12467.pdf"
+          get "https://arxiv.org/pdf/2407.03900" "out/papers/OBIMD_arXiv_2407.03900.pdf"
+          get "https://arxiv.org/pdf/2406.00684" "out/papers/OBSD_arXiv_2406.00684.pdf"
+          get "https://arxiv.org/pdf/2406.03019" "out/papers/Puzzle_Pieces_Picker_arXiv_2406.03019.pdf"
+          get "https://arxiv.org/pdf/2409.06381" "out/papers/Cross_Font_Retrieval_arXiv_2409.06381.pdf"
+          cd out/code
+          for r in \
+            https://github.com/hutt94/Component-Level-OBI-Segmentation.git \
+            https://github.com/hutt94/Component-Level-OBI-Retrieval.git \
+            https://github.com/Pengjie-W/HUST-OBC.git \
+            https://github.com/RomanticGodVAN/character-Evolution-Dataset.git \
+            https://github.com/Ran00w/JieZi.git \
+            https://github.com/libang1991/OBIMD.git \
+            https://github.com/Yuliang-Liu/Open-Oracle.git \
+            https://github.com/OBI-Future/OBI-Survey.git \
+            https://github.com/guanhaisu/OBSD.git
+          do
+            name=$(basename "$r" .git)
+            if git clone --depth 1 "$r" "$name"; then
+              (cd "$name" && printf '%s\t%s\n' "$r" "$(git rev-parse HEAD)") >> ../manifests/git_commits.tsv
+            else
+              printf 'FAILED\t%s\n' "$r" >> ../manifests/clone_failures.tsv
+            fi
+          done
+          cd ../..
+          printf '%s\n' \
+            'kind|name|source|access' \
+            'primary_scan|殷虛文字甲編 PDF|Wikimedia Commons|public domain' \
+            'primary_scan|殷虛文字甲編 high-res DJVU|Wikimedia Commons/CADAL|public domain' \
+            'paper|AAAI 2025 Component-Level Segmentation|AAAI OJS|open paper' \
+            'dataset|HUST-OBC|Figshare|CC BY-NC 4.0' \
+            'dataset|OBIMD|Hugging Face|CC BY 4.0' \
+            'dataset|EVOBC|Hugging Face|CC BY-NC-SA 4.0' \
+            'dataset|JieZi|Hugging Face|CC BY-NC-ND 4.0' \
+            'restricted|OBI Component 20|authors by request|not bypassed' \
+            'restricted|殷虛文字乙編 full modern reprint|IHP official archive|not bulk-redistributed' \
+            > out/manifests/SOURCE_MANIFEST.psv
+          find out -type f -not -path '*/.git/*' -print0 | sort -z | xargs -0 sha256sum > out/manifests/SHA256SUMS.txt
+          du -ah out | sort -h > out/manifests/SIZES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obi-core-originals
+          path: out
+          compression-level: 0
+          retention-days: 30
+
+  hust-obc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Fetch and verify full HUST-OBC original archive
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl --fail --location --retry 8 --retry-all-errors -o HUST-OBC_FULL.zip "https://figshare.com/ndownloader/files/48465988?private_link=8a9c0420312d94fc01e3"
+          file HUST-OBC_FULL.zip
+          unzip -t HUST-OBC_FULL.zip
+          sha256sum HUST-OBC_FULL.zip > HUST-OBC_SHA256SUM.txt
+          stat -c '%n %s bytes' HUST-OBC_FULL.zip > HUST-OBC_SIZE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hust-obc-full-original
+          path: |
+            HUST-OBC_FULL.zip
+            HUST-OBC_SHA256SUM.txt
+            HUST-OBC_SIZE.txt
+          compression-level: 0
+          retention-days: 30
+
+  obimd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -U huggingface_hub hf_xet
+      - name: Fetch full OBIMD snapshot
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='KLOBIP/OBIMD', repo_type='dataset', local_dir='OBIMD')"
+          find OBIMD -type f -not -path '*/.cache/*' -print0 | sort -z | xargs -0 sha256sum > OBIMD_FILE_SHA256SUMS.txt
+          tar -cf OBIMD_FULL.tar OBIMD OBIMD_FILE_SHA256SUMS.txt
+          sha256sum OBIMD_FULL.tar > OBIMD_TAR_SHA256.txt
+          stat -c '%n %s bytes' OBIMD_FULL.tar > OBIMD_SIZE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obimd-full-original
+          path: |
+            OBIMD_FULL.tar
+            OBIMD_TAR_SHA256.txt
+            OBIMD_SIZE.txt
+          compression-level: 0
+          retention-days: 30
